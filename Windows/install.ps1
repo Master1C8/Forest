@@ -67,7 +67,7 @@ try {
     $resources = Join-Path $BaseDirectory 'Resources'
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem, System.Runtime.Serialization
     Add-Type -Path (Join-Path $resources 'ForestInstaller.cs') -ReferencedAssemblies @(
-        'System.dll', 'System.Core.dll', 'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll', 'System.Runtime.Serialization.dll'
+        'System.dll', 'System.Core.dll', 'System.Xml.dll', 'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll', 'System.Runtime.Serialization.dll'
     )
     $callback = [System.Action[string]] { param($message) Write-Status $message }
     [VNRevival.Forest.Installer]::Apply($resolved, (Join-Path $resources 'ForestLanguages.forestpack'), $PayloadSha256, $Locale,

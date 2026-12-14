@@ -160,6 +160,13 @@ every replacement boundary, state publication, recovery conflicts and rollback.
 Optional real-payload tests use copied verified original resources with a dummy
 executable: this does not install into or launch a real game.
 
+On Windows, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File
+Windows/tests/Test-PowerShellCompilation.ps1` from the repository root. This
+checks the installer’s explicit `Add-Type` references in a fresh Windows
+PowerShell 5.1 process. The script must reach the missing-package check for the
+test fixture. Pass `-SourceDirectory` with the path to the extracted
+`Resources` folder to run the same check against a distribution.
+
 Compilation, isolated installation and actual Windows UI/PowerShell/game runtime
 are separate gates. The Windows VM was suspended and was not resumed for this
 task. No installer was applied to the owner's game, no game was launched and no
