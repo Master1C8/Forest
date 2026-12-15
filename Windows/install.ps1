@@ -8,6 +8,8 @@
     [string]$GamePath
 )
 $ErrorActionPreference = 'Stop'
+[AppContext]::SetSwitch('Switch.System.IO.UseLegacyPathHandling', $false)
+[AppContext]::SetSwitch('Switch.System.IO.BlockLongPaths', $false)
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 function Write-Status([string]$Message) {
     [System.IO.File]::WriteAllText($StatusFile, $Message, $utf8)

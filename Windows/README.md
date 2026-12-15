@@ -167,6 +167,13 @@ PowerShell 5.1 process. The script must reach the missing-package check for the
 test fixture. Pass `-SourceDirectory` with the path to the extracted
 `Resources` folder to run the same check against a distribution.
 
+Windows PowerShell uses extended-length paths for the game file transaction.
+The native bundle codec uses short names in the package's temporary workspace.
+For a path regression, extract the installer next to a clean game in a folder
+long enough for the backup and transaction paths to exceed 260 characters.
+Install Simplified Chinese through the EXE, then launch the game and confirm
+that the main menu is localized.
+
 Compilation, isolated installation and actual Windows UI/PowerShell/game runtime
 are separate gates. The Windows VM was suspended and was not resumed for this
 task. No installer was applied to the owner's game, no game was launched and no

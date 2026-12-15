@@ -107,6 +107,12 @@ namespace VNRevival.Forest {
             }
             if (File.Exists(path)) Need((File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0, "Linked files are not supported: " + path);
         }
+        static string GamePathForIO(string path) {
+            string full = Path.GetFullPath(path);
+            if (Path.DirectorySeparatorChar != '\\' || full.StartsWith(@"\\?\", StringComparison.Ordinal)) return full;
+            if (full.StartsWith(@"\\", StringComparison.Ordinal)) return @"\\?\UNC\" + full.Substring(2);
+            return @"\\?\" + full;
+        }
         static string Child(string root, string name) {
             Need(!String.IsNullOrEmpty(name) && !name.Contains("\\") && !name.Contains(":") && !Path.IsPathRooted(name)
                 && name.Split('/').All(x => x.Length > 0 && x != "." && x != ".."), "Unsafe package path.");
@@ -198,12 +204,6 @@ namespace VNRevival.Forest {
             }
             result.Append('\\', slashes * 2); return result.Append('"').ToString();
         }
-        static string Relative(string from, string to) {
-            var root = new Uri(Path.GetFullPath(from).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar);
-            string path = Uri.UnescapeDataString(root.MakeRelativeUri(new Uri(Path.GetFullPath(to))).ToString());
-            Need(!Path.IsPathRooted(path) && path.All(c => c <= 127), "Codec source must have an ASCII relative resource path.");
-            return path;
-        }
         static void Codec(string codec, string directory, params string[] args) {
             var start = new ProcessStartInfo { FileName = codec, WorkingDirectory = directory,
                 Arguments = String.Join(" ", args.Select(Quote)), UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
@@ -212,13 +212,19 @@ namespace VNRevival.Forest {
                 Need(process.ExitCode == 0, "The selected language could not be prepared. " + error.Substring(0, Math.Min(error.Length, 500)));
             }
         }
-        static void Materialize(ZipArchive archive, Manifest m, Locale locale, string originals, string stage, string codec) {
-            string work = Directory.GetParent(stage).FullName;
-            string originalAsset = Child(work, "__source.asset");
-            string originalBundle = Child(originals, Paths[3]);
-            Codec(codec, work, "extract", Relative(work, originalBundle), "__source.asset");
+        static void Materialize(ZipArchive archive, Manifest m, Locale locale, string originals, string stage, string codec, string codecWork) {
+            // The native codec opens short ASCII names relative to the same temporary
+            // directory used to decode the package. Managed I/O owns all game paths.
+            string originalAsset = Child(codecWork, "source.asset");
+            string originalBundle = Child(codecWork, "source.bundle");
+            string targetAsset = Child(codecWork, "target.asset");
+            string targetBundle = Child(codecWork, "target.bundle");
+            string recipePath = Child(codecWork, "recipe.bin");
             var streams = new List<FileStream>();
             try {
+                var bundle = m.originals.Single(f => f.path == Paths[3]);
+                CopyVerified(Child(originals, bundle.path), originalBundle, bundle);
+                Codec(codec, codecWork, "extract", "source.bundle", "source.asset");
                 foreach (var b in m.baselines) {
                     string path = b.path == "__bundle.asset" ? originalAsset : Child(originals, b.path);
                     Need(Matches(path, b), "Original resource dictionary checksum failed.");
@@ -226,7 +232,7 @@ namespace VNRevival.Forest {
                 }
                 foreach (var f in locale.files) {
                     string dest = Child(stage, f.path);
-                    string storage = f.bundleRecipe == null ? dest : Child(stage, "__target.asset");
+                    string storage = f.bundleRecipe == null ? dest : targetAsset;
                     Directory.CreateDirectory(Path.GetDirectoryName(storage));
                     using (var output = new FileStream(storage, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
                         var copy = new byte[65536];
@@ -245,16 +251,23 @@ namespace VNRevival.Forest {
                     Need(new FileInfo(storage).Length == f.storageBytes && Hash(storage) == f.storageSha256, "Storage reconstruction checksum failed.");
                     if (f.bundleRecipe != null) {
                         byte[] recipe = Entry(archive, "recipes/" + f.bundleRecipe, f.bundleRecipeBytes);
-                        string recipePath = Child(stage, "__recipe.bin"); File.WriteAllBytes(recipePath, recipe);
+                        File.WriteAllBytes(recipePath, recipe);
                         Need(Hash(recipePath) == f.bundleRecipe, "Bundle recipe checksum failed.");
                         Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                        Codec(codec, stage, "pack", Relative(stage, originalBundle), "__target.asset", "__recipe.bin", f.path);
-                        File.Delete(recipePath); File.Delete(storage);
+                        Codec(codec, codecWork, "pack", "source.bundle", "target.asset", "recipe.bin", "target.bundle");
+                        CopyVerified(targetBundle, dest, f);
+                        File.Delete(targetBundle); File.Delete(recipePath); File.Delete(storage);
                     }
                     Need(Matches(dest, f), "Prepared resource checksum failed: " + f.path);
                 }
-            } finally { foreach (var stream in streams) stream.Dispose(); }
-            File.Delete(originalAsset); Verify(stage, locale.files);
+            } finally {
+                foreach (var stream in streams) stream.Dispose();
+                foreach (string path in new [] { originalAsset, originalBundle, targetAsset, targetBundle, recipePath }) {
+                    NoLinks(path);
+                    if (File.Exists(path)) File.Delete(path);
+                }
+            }
+            Verify(stage, locale.files);
         }
         static bool Matches(string path, Fingerprint f) {
             NoLinks(path);
@@ -311,7 +324,8 @@ namespace VNRevival.Forest {
             }
         }
         public static void Apply(string root, string package, string expectedSha, string code, string codec, string codecSha, Action<string> status) {
-            GuardGame(Path.GetFullPath(root)); NoLinks(package); NoLinks(codec);
+            root = GamePathForIO(root);
+            GuardGame(root); NoLinks(package); NoLinks(codec);
             Need(IsHash(expectedSha) && File.Exists(package) && Hash(package) == expectedSha, "The language package is missing or damaged. Extract the complete installer again.");
             Need(IsHash(codecSha) && File.Exists(codec) && Hash(codec) == codecSha, "The installer helper is missing or damaged. Extract the complete installer again.");
             string tempRoot = TestTemporaryRoot ?? Path.GetTempPath(); NoLinks(tempRoot);
@@ -401,7 +415,7 @@ namespace VNRevival.Forest {
                     bool journalWritten = false;
                     try {
                         if (status != null) status("Preparing the selected language…");
-                        if (locale != null) Materialize(archive, m, locale, originals, stage, codec);
+                        if (locale != null) Materialize(archive, m, locale, originals, stage, codec, Path.GetDirectoryName(decoded));
                         else foreach (var f in desired.Where(x => x.sha256 != null)) CopyVerified(Child(originals, f.path), Child(stage, f.path), f);
                         Verify(stage, desired);
                         // Keep the complete offline pack for later switches. Never execute it.
