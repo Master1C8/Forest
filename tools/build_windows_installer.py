@@ -32,6 +32,20 @@ def encode(obj):
     return (json.dumps(obj, ensure_ascii=True, sort_keys=True, indent=2) + '\n').encode()
 
 
+def release_provenance():
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=ROOT, text=True).strip()
+
+    repository = 'https://github.com/Master1C8/Forest'
+    if git('remote', 'get-url', 'origin').removesuffix('.git') != repository:
+        raise ValueError('Use the canonical Forest repository for release packaging')
+    if git('status', '--porcelain'):
+        raise ValueError('Commit Forest source changes before release packaging')
+    return dict(schemaVersion=1, gameSlug='the-forest-of-love', platform='windows',
+                version=CONFIG['version'], repositoryUrl=repository,
+                sourceCommit=git('rev-parse', 'HEAD'), sourceTreeClean=True)
+
+
 def source_pins():
     evidence = {'build-receipt.json', 'validation.json', 'compiler-receipts.json',
                 'recovery-validation.json', 'size-reduction.json'}
@@ -248,6 +262,7 @@ def solid():
 
 def package():
     from forest_inventory_headings import validate_selection, validate_packed_sources
+    provenance = release_provenance()
     selected = selection()
     validate_selection(ROOT, selected)
     manifest = json.loads((WORK / 'payload-manifest.json').read_bytes())
@@ -300,13 +315,14 @@ def package():
         for path in sorted(dest.rglob('*')):
             if path.is_file():
                 z.write(path, str(Path(dest.name) / path.relative_to(dest)))
+        z.writestr('vnrevival-release.json', encode(provenance))
     if artifact.stat().st_size > 100_000_000:
         raise ValueError('packaged installer exceeds the 100 MB target; reduce before delivery')
     receipt = dict(artifact=str(artifact.relative_to(ROOT)), bytes=artifact.stat().st_size, sha256=sha(artifact.read_bytes()),
                    app=dict(bytes=(dest / 'Forest Language Installer.exe').stat().st_size, sha256=sha((dest / 'Forest Language Installer.exe').read_bytes())),
                    sourcePins=source_pins(),
                    payload=pin, localeSources=[{k: x[k] for k in ['code', 'culture', 'languagePath', 'languageSha256', 'compilerManifestSha256']} for x in manifest['locales']],
-                   nativeRuntime='not-run', realGameInstall='not-run', published=False,
+                   provenance=provenance, nativeRuntime='not-run', realGameInstall='not-run', published=False,
                    validation='Windows/validation.json', inputRecovery='Windows/original-inputs.json')
     (WIN / 'build-receipt.json').write_bytes(encode(receipt))
     print(json.dumps({k: receipt[k] for k in ['artifact', 'bytes', 'sha256']}), flush=True)
